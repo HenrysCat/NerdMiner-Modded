@@ -728,11 +728,11 @@ String getPoolAPIUrl(void) {
         style = POOL_API_CKPOOL;
     }
     else {
-        if (pool == "pool.nerdminers.org") {
+        if (pool == "pool.nerdminers.org" || pool == "solo.nerdminers.dev") {
             // Runs a ckpool-solo fork (golden-guy/ckpool-solo@nerdminer_v2);
             // its per-user JSON at this same /users/<address> path uses the
             // same hashrate1hr/workers/bestever fields as heliospool.
-            url = "https://pool.nerdminers.org/users/";
+            url = "https://" + pool + "/users/";
             style = POOL_API_CKPOOL;
         }
         else if (pool.endsWith(".ckpool.org")) {
