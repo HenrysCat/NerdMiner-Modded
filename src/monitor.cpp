@@ -683,6 +683,32 @@ static bool heliosJudgeAnswer(int httpCode, int workers) {
     return true;
 }
 
+// A pool needs a minute or so to list a miner that has just connected. The
+// first request goes out right at the connect, so it often finds 0 workers (or
+// 404 for a wallet the pool hasn't seen), and that would stay on screen for
+// UPDATE_POOL_min. Ask again after 1, 2 and 4 minutes instead, then settle for
+// the usual pace: every request pauses the HW miner for its TLS handshake.
+#define POOL_EMPTY_RETRIES 3
+static uint8_t poolEmptyAnswers = 0; // in a row; back to 0 on live workers or a pool change
+
+// ms until the next request if this answer calls for an early one, else 0
+static unsigned long poolRetryDelay(bool heliosPool, int httpCode, int workers) {
+    if (heliosPool) {
+        if (heliosJudgeAnswer(httpCode, workers)) return HELIOS_RETRY_ms;
+        // region still a guess and all of them asked: that search has its own pace
+        if (!heliosRegionInHost && !heliosRegionSure) return 0;
+    }
+    if (httpCode == HTTP_CODE_OK && workers > 0) {
+        poolEmptyAnswers = 0;
+        return 0;
+    }
+    if (httpCode != HTTP_CODE_OK && httpCode != HTTP_CODE_NOT_FOUND) return 0;
+    if (poolEmptyAnswers >= POOL_EMPTY_RETRIES) return 0;
+    const unsigned long wait = 60000UL << poolEmptyAnswers++;
+    Serial.printf("Pool stats: no workers listed yet, asking again in %lu s\n", wait / 1000);
+    return wait;
+}
+
 String getPoolAPIUrl(void) {
     std::lock_guard<std::mutex> lock(s_poolApiMutex);
     // The pool being mined on: the main one, or the backup while it is down
@@ -909,8 +935,8 @@ pool_data getPoolData(void){
               }
               mPoolUpdate = millis();
 #ifdef SCREEN_WORKERS_ENABLE
-              if (heliosPool && heliosJudgeAnswer(httpCode, pData.workersCount))
-                  mPoolUpdate = millis() - (UPDATE_POOL_min * 60 * 1000 - HELIOS_RETRY_ms);
+              if (const unsigned long wait = poolRetryDelay(heliosPool, httpCode, pData.workersCount))
+                  mPoolUpdate = millis() - (UPDATE_POOL_min * 60 * 1000 - wait);
 #endif
               Serial.println("\n####### Pool Data OK!");
           } else {
@@ -924,8 +950,8 @@ pool_data getPoolData(void){
               // turn a transient failure into a permanent one.
               mPoolUpdate = millis();
 #ifdef SCREEN_WORKERS_ENABLE
-              if (heliosPool && heliosJudgeAnswer(httpCode, 0))
-                  mPoolUpdate = millis() - (UPDATE_POOL_min * 60 * 1000 - HELIOS_RETRY_ms);
+              if (const unsigned long wait = poolRetryDelay(heliosPool, httpCode, 0))
+                  mPoolUpdate = millis() - (UPDATE_POOL_min * 60 * 1000 - wait);
 #endif
               pData.bestDifficulty = "P";
               pData.workersHash = "E";
@@ -1002,6 +1028,7 @@ void applyPendingSettings(void) {
         heliosRegionInHost = false;
         heliosRegionSure = false;
         heliosMisses = 0;
+        poolEmptyAnswers = 0;
         pData = pool_data();
         mPoolUpdate = 0;
     }
